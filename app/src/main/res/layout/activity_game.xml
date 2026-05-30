@@ -116,4 +116,44 @@
         android:visibility="gone"
         android:elevation="9999dp" />
 
+    <FrameLayout
+        android:id="@+id/mouseModeButton"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="24dp"
+        android:background="@drawable/floating_menu_button"
+        android:visibility="gone"
+        android:elevation="9999dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="8dp"
+        android:contentDescription="@string/content_description_mouse_mode_button">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/mouseModeIcon"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_mouse"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/mouseModeLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:textSize="10sp"
+                android:textColor="#FFFFFF"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:text="@string/mouse_mode_multi_touch" />
+
+        </LinearLayout>
+    </FrameLayout>
+
 </merge>

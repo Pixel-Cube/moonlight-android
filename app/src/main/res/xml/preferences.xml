@@ -621,6 +621,21 @@
             app:iconSpaceReserved="false" />
         <CheckBoxPreference
             android:defaultValue="false"
+            android:key="checkbox_enable_mouse_mode_floating_button"
+            android:summary="@string/summary_enable_mouse_mode_floating_button"
+            android:title="@string/title_enable_mouse_mode_floating_button"
+            app:iconSpaceReserved="false" />
+        <MultiSelectListPreference
+            android:dependency="checkbox_enable_mouse_mode_floating_button"
+            android:defaultValue="@array/mouse_mode_cycle_default"
+            android:entries="@array/mouse_mode_names"
+            android:entryValues="@array/mouse_mode_values"
+            android:key="mouse_mode_cycle_list"
+            android:summary="@string/summary_mouse_mode_cycle_list"
+            android:title="@string/title_mouse_mode_cycle_list"
+            app:iconSpaceReserved="false" />
+        <CheckBoxPreference
+            android:defaultValue="false"
             android:key="checkbox_remember_zoom_pan"
             android:summary="@string/summary_checkbox_remember_zoom_pan"
             android:title="@string/title_checkbox_remember_zoom_pan"

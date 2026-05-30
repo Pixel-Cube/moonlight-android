@@ -69,6 +69,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -85,6 +86,8 @@ import android.os.PersistableBundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.Rational;
+import android.util.TypedValue;
+import android.text.TextUtils;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -106,6 +109,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationManagerCompat;
@@ -116,6 +121,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Collections;
 import java.util.Queue;
 import java.util.ArrayDeque;
 
@@ -176,7 +182,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     private KeyBoardLayoutController keyBoardLayoutController;
 
-    private PreferenceConfiguration prefConfig;
+    PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
 
     private int displayWidth;
@@ -308,6 +314,20 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private float zoomButtonDX, zoomButtonDY;
     private boolean isZoomButtonMoving = false;
     private float zoomButtonStartX, zoomButtonStartY;
+
+    // Mouse mode floating button
+    private FrameLayout mouseModeButton;
+    private ImageView mouseModeIcon;
+    private TextView mouseModeLabel;
+    private float mouseModeButtonDX, mouseModeButtonDY;
+    private boolean isMouseModeButtonMoving = false;
+    private float mouseModeButtonStartX, mouseModeButtonStartY;
+    private boolean mouseModeButtonShown;
+    private int currentMouseModeIndex;
+
+    // Individual mouse mode buttons
+    private final Map<Integer, FrameLayout> individualModeButtons = new HashMap<>();
+    private final Map<Integer, float[]> individualButtonDragState = new HashMap<>();
 
     // Queue for batching commitText payloads
     private static final int UTF8_CHUNK_SIZE = 512;
@@ -813,8 +833,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         inputManager.registerInputDeviceListener(keyboardTranslator, null);
 
         // Initialize trackpad contexts
+        TrackpadContext.PinchState hwPinchState = new TrackpadContext.PinchState();
+        hwPinchState.setViewSize(streamContainer.getWidth(), streamContainer.getHeight());
         for (int i = 0; i < trackpadContextMap.length; i++) {
-            trackpadContextMap[i] = new TrackpadContext(conn, i, prefConfig.trackpadSwapAxis, prefConfig.trackpadSensitivityX, prefConfig.trackpadSensitivityY);
+            TrackpadContext ctx = new TrackpadContext(conn, i, prefConfig.trackpadSwapAxis, prefConfig.trackpadSensitivityX, prefConfig.trackpadSensitivityY);
+            ctx.setPinchState(hwPinchState);
+            trackpadContextMap[i] = ctx;
         }
 
         if (Objects.equals(appUUID, NvApp.REMOTE_INPUT_UUID)) {
@@ -822,6 +846,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             isInputOnly = true;
             allowChangeMouseMode = false;
             applyMouseMode(2);
+            currentMouseModeIndex = 2;
+            updateMouseModeButtonLabel();
         } else {
             if (prefConfig.enableFullExDisplay && onExternelDisplay) {
                 requestFocusToExternalDisplayControl(this);
@@ -831,6 +857,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             // Initialize touch contexts based on preferences
             // The mouse mode preference is also read in PreferenceConfiguration to set the boolean flags
             initMouseMode();
+            syncMouseModeButtonState();
         }
 
         if (prefConfig.onscreenController) {
@@ -886,6 +913,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         overlayToggleButton = findViewById(R.id.overlayToggleZoomButton);
         setupOverlayToggleButton();
+
+        mouseModeButton = findViewById(R.id.mouseModeButton);
+        mouseModeIcon = findViewById(R.id.mouseModeIcon);
+        mouseModeLabel = findViewById(R.id.mouseModeLabel);
+        setupMouseModeFloatingButton();
+        if (prefConfig.individualMouseModeList != null && !prefConfig.individualMouseModeList.isEmpty()) {
+            mouseModeButton.post(() -> updateIndividualModeButtons(prefConfig.individualMouseModeList));
+        }
 
         //fixed size + pacing without back-pressure on MTK
         try {
@@ -1005,6 +1040,328 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     R.drawable.floating_menu_button_active : R.drawable.floating_menu_button);
             // No need for alpha changes since the color indicates the state
             overlayToggleButton.setAlpha(1.0f);
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void setupMouseModeFloatingButton() {
+        if (mouseModeButton != null) {
+            updateMouseModeButtonVisibility(prefConfig.enableMouseModeFloatingButton);
+
+            syncMouseModeButtonState();
+
+            if (prefConfig.enableMouseModeFloatingButton) {
+                mouseModeButton.post(this::restoreMouseModeButtonPosition);
+            }
+
+            mouseModeButton.setOnTouchListener((view, event) -> {
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        mouseModeButtonStartX = event.getRawX();
+                        mouseModeButtonStartY = event.getRawY();
+                        mouseModeButtonDX = view.getX() - event.getRawX();
+                        mouseModeButtonDY = view.getY() - event.getRawY();
+                        isMouseModeButtonMoving = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float newX = event.getRawX() + mouseModeButtonDX;
+                        float newY = event.getRawY() + mouseModeButtonDY;
+
+                        if (Math.abs(event.getRawX() - mouseModeButtonStartX) > CLICK_ACTION_THRESHOLD ||
+                                Math.abs(event.getRawY() - mouseModeButtonStartY) > CLICK_ACTION_THRESHOLD) {
+                            isMouseModeButtonMoving = true;
+                        }
+
+                        if (newX < 0) newX = 0;
+                        if (newY < 0) newY = 0;
+
+                        int maxOffsetX = getWindow().getDecorView().getWidth() - view.getWidth();
+                        if (newX > maxOffsetX) newX = maxOffsetX;
+
+                        int maxOffsetY = getWindow().getDecorView().getHeight() - view.getHeight();
+                        if (newY > maxOffsetY) newY = maxOffsetY;
+
+                        view.setX(newX);
+                        view.setY(newY);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (!isMouseModeButtonMoving) {
+                            cycleMouseMode();
+                        } else {
+                            saveMouseModeButtonPosition(view.getX(), view.getY());
+                        }
+                        isMouseModeButtonMoving = false;
+                        return true;
+                    default:
+                        return false;
+                }
+            });
+        }
+    }
+
+    private void restoreMouseModeButtonPosition() {
+        if (mouseModeButton == null) return;
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        boolean hasX = prefs.contains("mouse_mode_button_x");
+        boolean hasY = prefs.contains("mouse_mode_button_y");
+        if (hasX) {
+            mouseModeButton.setX(prefs.getFloat("mouse_mode_button_x", 0));
+        }
+        if (hasY) {
+            mouseModeButton.setY(prefs.getFloat("mouse_mode_button_y", 0));
+        }
+    }
+
+    private void saveMouseModeButtonPosition(float x, float y) {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        prefs.edit()
+                .putFloat("mouse_mode_button_x", x)
+                .putFloat("mouse_mode_button_y", y)
+                .apply();
+    }
+
+    private void syncMouseModeButtonState() {
+        String savedMode = ProfilesManager.getInstance()
+                .getOverlayingSharedPreferences(this)
+                .getString("mouse_mode_list", "0");
+        try {
+            currentMouseModeIndex = Integer.parseInt(savedMode);
+        } catch (NumberFormatException e) {
+            currentMouseModeIndex = 0;
+        }
+        updateMouseModeButtonLabel();
+        refreshIndividualButtonStates();
+    }
+
+    private void cycleMouseMode() {
+        String[] mouseModes = getResources().getStringArray(R.array.mouse_mode_names);
+        Set<String> allowedSet = prefConfig.mouseModeCycleList;
+        if (allowedSet == null || allowedSet.isEmpty()) return;
+
+        List<Integer> sortedModes = new ArrayList<>();
+        for (String s : allowedSet) {
+            try {
+                sortedModes.add(Integer.parseInt(s));
+            } catch (NumberFormatException ignored) {}
+        }
+        Collections.sort(sortedModes);
+        if (sortedModes.isEmpty()) return;
+
+        int currentPos = sortedModes.indexOf(currentMouseModeIndex);
+        int nextPos = (currentPos + 1) % sortedModes.size();
+        int nextMode = sortedModes.get(nextPos);
+
+        applyMouseMode(nextMode);
+        currentMouseModeIndex = nextMode;
+
+        if (prefConfig.rememberMouseMode) {
+            ProfilesManager.getInstance().getOverlayingSharedPreferences(this)
+                    .edit()
+                    .putString("mouse_mode_list", String.valueOf(nextMode))
+                    .apply();
+        }
+
+        Toast.makeText(this, mouseModes[nextMode], Toast.LENGTH_SHORT).show();
+        updateMouseModeButtonLabel();
+        refreshIndividualButtonStates();
+    }
+
+    private void updateMouseModeButtonLabel() {
+        if (mouseModeLabel != null && mouseModeIcon != null && mouseModeButton != null) {
+            String[] mouseModes = getResources().getStringArray(R.array.mouse_mode_names);
+            if (currentMouseModeIndex >= 0 && currentMouseModeIndex < mouseModes.length) {
+                mouseModeLabel.setText(mouseModes[currentMouseModeIndex]);
+            }
+            mouseModeButton.setBackgroundResource(R.drawable.floating_menu_button_active);
+        }
+    }
+
+    private void updateMouseModeButtonVisibility(boolean show) {
+        if (mouseModeButton != null) {
+            mouseModeButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    public void toggleMouseModeButtonVisibility() {
+        if (mouseModeButton != null) {
+            boolean newVisibility = mouseModeButton.getVisibility() == View.GONE;
+            updateMouseModeButtonVisibility(newVisibility);
+            SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+            prefs.edit().putBoolean(PreferenceConfiguration.CHECKBOX_ENABLE_MOUSE_MODE_FLOATING_BUTTON, newVisibility).apply();
+            prefConfig.enableMouseModeFloatingButton = newVisibility;
+            if (newVisibility) {
+                mouseModeButton.post(this::restoreMouseModeButtonPosition);
+            }
+        }
+    }
+
+    public void resetMouseModeButtonPosition() {
+        if (mouseModeButton != null) {
+            SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+            prefs.edit()
+                    .remove("mouse_mode_button_x")
+                    .remove("mouse_mode_button_y")
+                    .apply();
+            mouseModeButton.setTranslationX(0);
+            mouseModeButton.setTranslationY(0);
+            Toast.makeText(this, R.string.mouse_mode_button_position_reset, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    public void updateIndividualModeButtons(Set<String> modeSet) {
+        Set<Integer> newModes = new HashSet<>();
+        for (String s : modeSet) {
+            try { newModes.add(Integer.parseInt(s)); } catch (NumberFormatException ignored) {}
+        }
+
+        for (Map.Entry<Integer, FrameLayout> entry : new HashMap<>(individualModeButtons).entrySet()) {
+            if (!newModes.contains(entry.getKey())) {
+                removeIndividualModeButton(entry.getKey());
+            }
+        }
+
+        for (int modeIndex : newModes) {
+            if (!individualModeButtons.containsKey(modeIndex)) {
+                createIndividualModeButton(modeIndex);
+            }
+        }
+
+        refreshIndividualButtonStates();
+    }
+
+    private void createIndividualModeButton(int modeIndex) {
+        String[] mouseModes = getResources().getStringArray(R.array.mouse_mode_names);
+        if (modeIndex < 0 || modeIndex >= mouseModes.length) return;
+
+        FrameLayout button = new FrameLayout(this);
+        int sizePx = (int) (36 * getResources().getDisplayMetrics().density);
+        button.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, sizePx));
+        button.setBackgroundResource(R.drawable.floating_menu_button);
+        button.setVisibility(View.VISIBLE);
+        button.setElevation(9999);
+        button.setPadding(
+                (int)(6 * getResources().getDisplayMetrics().density), 0,
+                (int)(8 * getResources().getDisplayMetrics().density), 0);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.HORIZONTAL);
+        content.setGravity(Gravity.CENTER_VERTICAL);
+        content.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ImageView icon = new ImageView(this);
+        int iconSize = (int)(18 * getResources().getDisplayMetrics().density);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
+        icon.setImageResource(R.drawable.ic_mouse);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+
+        TextView label = new TextView(this);
+        label.setText(mouseModes[modeIndex]);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        label.setTextColor(Color.WHITE);
+        label.setMaxLines(1);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelParams.setMarginStart((int)(4 * getResources().getDisplayMetrics().density));
+        label.setLayoutParams(labelParams);
+
+        content.addView(icon);
+        content.addView(label);
+        button.addView(content);
+
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        String xKey = "mouse_mode_individual_x_" + modeIndex;
+        String yKey = "mouse_mode_individual_y_" + modeIndex;
+        if (prefs.contains(xKey)) {
+            button.setX(prefs.getFloat(xKey, 0));
+        }
+        if (prefs.contains(yKey)) {
+            button.setY(prefs.getFloat(yKey, 0));
+        }
+
+        final float[] dragState = {0f, 0f, 0f, 0f, 0f}; // isMoving, startX, startY, dx, dy
+        button.setOnTouchListener((view, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    dragState[1] = event.getRawX();
+                    dragState[2] = event.getRawY();
+                    dragState[3] = view.getX() - event.getRawX();
+                    dragState[4] = view.getY() - event.getRawY();
+                    dragState[0] = 0;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float newX = event.getRawX() + dragState[3];
+                    float newY = event.getRawY() + dragState[4];
+
+                    if (Math.abs(event.getRawX() - dragState[1]) > CLICK_ACTION_THRESHOLD ||
+                            Math.abs(event.getRawY() - dragState[2]) > CLICK_ACTION_THRESHOLD) {
+                        dragState[0] = 1;
+                    }
+
+                    if (newX < 0) newX = 0;
+                    if (newY < 0) newY = 0;
+                    int maxX = getWindow().getDecorView().getWidth() - view.getWidth();
+                    if (newX > maxX) newX = maxX;
+                    int maxY = getWindow().getDecorView().getHeight() - view.getHeight();
+                    if (newY > maxY) newY = maxY;
+
+                    view.setX(newX);
+                    view.setY(newY);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (dragState[0] == 0) {
+                        applyMouseMode(modeIndex);
+                        currentMouseModeIndex = modeIndex;
+                        if (prefConfig.rememberMouseMode) {
+                            ProfilesManager.getInstance().getOverlayingSharedPreferences(this)
+                                    .edit()
+                                    .putString("mouse_mode_list", String.valueOf(modeIndex))
+                                    .apply();
+                        }
+                        Toast.makeText(this, mouseModes[modeIndex], Toast.LENGTH_SHORT).show();
+                        updateMouseModeButtonLabel();
+                        refreshIndividualButtonStates();
+                    } else {
+                        prefs.edit()
+                                .putFloat(xKey, view.getX())
+                                .putFloat(yKey, view.getY())
+                                .apply();
+                    }
+                    dragState[0] = 0;
+                    return true;
+                default:
+                    return false;
+            }
+        });
+
+        ViewGroup parent = (ViewGroup) findViewById(android.R.id.content);
+        if (parent != null) {
+            parent.addView(button);
+        }
+
+        individualModeButtons.put(modeIndex, button);
+    }
+
+    private void removeIndividualModeButton(int modeIndex) {
+        FrameLayout button = individualModeButtons.remove(modeIndex);
+        if (button != null) {
+            ViewGroup parent = (ViewGroup) button.getParent();
+            if (parent != null) {
+                parent.removeView(button);
+            }
+        }
+    }
+
+    private void refreshIndividualButtonStates() {
+        for (Map.Entry<Integer, FrameLayout> entry : individualModeButtons.entrySet()) {
+            int modeIndex = entry.getKey();
+            FrameLayout button = entry.getValue();
+            if (modeIndex == currentMouseModeIndex) {
+                button.setBackgroundResource(R.drawable.floating_menu_button_active);
+            } else {
+                button.setBackgroundResource(R.drawable.floating_menu_button);
+            }
         }
     }
 
@@ -1221,6 +1578,16 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     overlayToggleButton.setVisibility(View.GONE);
                 }
 
+                mouseModeButtonShown = mouseModeButton != null && mouseModeButton.isShown();
+
+                if (mouseModeButtonShown) {
+                    mouseModeButton.setVisibility(View.GONE);
+                }
+
+                for (FrameLayout btn : individualModeButtons.values()) {
+                    if (btn != null) btn.setVisibility(View.GONE);
+                }
+
                 if (virtualController != null) {
                     virtualController.hide();
                 }
@@ -1253,6 +1620,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
                 if (overlayToggleZoomButtonShown) {
                     overlayToggleButton.setVisibility(View.VISIBLE);
+                }
+
+                if (mouseModeButtonShown) {
+                    mouseModeButton.setVisibility(View.VISIBLE);
+                }
+
+                for (FrameLayout btn : individualModeButtons.values()) {
+                    if (btn != null) btn.setVisibility(View.VISIBLE);
                 }
 
                 // Restore overlays to previous state when leaving PiP
@@ -4124,6 +4499,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                         toggleMouseLocalCursor();
                     } else {
                         applyMouseMode(selected.index);
+                        currentMouseModeIndex = selected.index;
+                        updateMouseModeButtonLabel();
+                        refreshIndividualButtonStates();
                         if (prefConfig.rememberMouseMode) {
                             ProfilesManager.getInstance().getOverlayingSharedPreferences(this)
                                     .edit()
@@ -4172,7 +4550,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 break;
         }
 
-        //Initialize touch contexts
+        // Initialize touch contexts
+        TrackpadContext.PinchState trackpadPinchState = (mode == 2 && prefConfig.touchscreenTrackpad) ? new TrackpadContext.PinchState() : null;
+        if (trackpadPinchState != null) {
+            trackpadPinchState.setViewSize(streamContainer.getWidth(), streamContainer.getHeight());
+        }
         for (int i = 0; i < touchContextMap.length; i++) {
             if (touchContextMap[i] != null) touchContextMap[i].cancelTouch();
             if (mode == 4) {
@@ -4183,7 +4565,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             } else if (mode == 3) {
                 touchContextMap[i] = new RelativeTouchContext(conn, i, REFERENCE_HORIZ_RES, REFERENCE_VERT_RES, streamContainer, prefConfig);
             } else {
-                touchContextMap[i] = new TrackpadContext(conn, i);
+                TrackpadContext ctx = new TrackpadContext(conn, i);
+                if (trackpadPinchState != null) {
+                    ctx.setPinchState(trackpadPinchState);
+                }
+                touchContextMap[i] = ctx;
             }
         }
 

@@ -370,6 +370,7 @@
     <string name="game_menu_toggle_keyboard">Show soft keyboard</string>
     <string name="game_menu_toggle_hud">Toggle Performance Overlay</string>
     <string name="game_menu_toggle_floating_button">Toggle Floating Button</string>
+    <string name="game_menu_toggle_mouse_mode_button">Toggle Mouse Mode Button</string>
     <string name="game_menu_select_mouse_mode">Select Mouse mode</string>
     <string name="game_menu_select_steam_mode">Select Stream mode</string>
     <string name="game_menu_enable_zoom_mode">Enable Pan/Zoom</string>
@@ -456,6 +457,17 @@
     <string name="summary_checkbox_enable_perf_overlay_lite_dialog">Replace the back button logic, pop up the game quick menu.</string>
     <string name="title_show_overlay_zoom_toggle_button">Show overlay zoom toggle button</string>
     <string name="summary_show_overlay_zoom_toggle_button">Displays a draggable button at the top of the screen to toggle pan/zoom mode.</string>
+    <string name="title_enable_mouse_mode_floating_button">Show mouse mode floating button</string>
+    <string name="summary_enable_mouse_mode_floating_button">Displays a draggable button with a mouse icon and label to cycle through touch input modes.</string>
+    <string name="content_description_mouse_mode_button">Mouse mode switcher</string>
+    <string name="mouse_mode_button_position_reset">Mouse mode button position reset</string>
+    <string name="game_menu_reset_mouse_mode_button">Reset Mouse Mode Button Position</string>
+    <string name="title_mouse_mode_cycle_list">Mouse mode cycle list</string>
+    <string name="summary_mouse_mode_cycle_list">Select which mouse modes the floating button cycles through when tapped.</string>
+    <string name="game_menu_confirm">OK</string>
+    <string name="game_menu_individual_mouse_mode_buttons">Toggle Individual Mouse Mode Buttons</string>
+    <string name="title_individual_mouse_mode_buttons">Individual Mouse Mode Buttons</string>
+    <string name="summary_individual_mouse_mode_buttons">Select which mouse modes to show as individual floating buttons.</string>
     <string name="title_virtual_trackpad_settings">Virtual Trackpad Settings</string>
     <string name="title_quit_dialog">Back Menu</string>
     <string name="summary_quit_dialog">When enabled, clicking the physical back button on the streaming interface will show related options!\nSoft keyboard, performance information, touch mode switching, send special keys</string>

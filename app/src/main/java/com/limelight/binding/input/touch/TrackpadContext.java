@@ -5,7 +5,9 @@ import android.os.Looper;
 
 import com.limelight.LimeLog;
 import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
+import com.limelight.nvstream.jni.MoonBridge;
 
 public class TrackpadContext implements TouchContext {
     private double pendingDeltaX = 0;
@@ -39,6 +41,11 @@ public class TrackpadContext implements TouchContext {
     private float sensitivityX = 1;
     private float sensitivityY = 1;
 
+    private PinchState pinchState;
+
+    private static final float PINCH_SCALE_FACTOR = 3.0f;
+    private static final float PINCH_MIN_DELTA = 5.0f;
+
     private static final int TAP_MOVEMENT_THRESHOLD = 30;
     private static final int TAP_TIME_THRESHOLD = 230;
     private static final int CLICK_RELEASE_DELAY = TAP_TIME_THRESHOLD;
@@ -63,6 +70,10 @@ public class TrackpadContext implements TouchContext {
         this.swapAxis = swapAxis;
         this.sensitivityX = (float) sensitivityX / 100;
         this.sensitivityY = (float) sensitivityY / 100;
+    }
+
+    public void setPinchState(PinchState state) {
+        this.pinchState = state;
     }
 
     private final Runnable scrollTransitionRunnable = new Runnable() {
@@ -188,6 +199,13 @@ public class TrackpadContext implements TouchContext {
         originalTouchX = lastTouchX = eventX;
         originalTouchY = lastTouchY = eventY;
 
+        if (pinchState != null) {
+            pinchState.setFinger(actionIndex, eventX, eventY);
+            if (pointerCount == 2 && pinchState.areBothSet()) {
+                pinchState.saveFrame();
+            }
+        }
+
         pendingDeltaX = pendingDeltaY = 0;
 
         if (isNewFinger) {
@@ -238,6 +256,11 @@ public class TrackpadContext implements TouchContext {
     public void touchUpEvent(int eventX, int eventY, long eventTime) {
         if (cancelled) {
             return;
+        }
+
+        // End any active touch pinch when a finger is lifted
+        if (pinchState != null && pinchState.isTouchPinching()) {
+            pinchState.endTouchPinch(conn);
         }
 
         // Decay velocity based on time since last move event to avoid
@@ -305,6 +328,10 @@ public class TrackpadContext implements TouchContext {
     public boolean touchMoveEvent(int eventX, int eventY, long eventTime) {
         if (cancelled) {
             return true;
+        }
+
+        if (pinchState != null) {
+            pinchState.setFinger(actionIndex, eventX, eventY);
         }
 
         if (eventX != lastTouchX || eventY != lastTouchY) {
@@ -386,17 +413,38 @@ public class TrackpadContext implements TouchContext {
                             conn.sendMouseMove(sendDeltaX, sendDeltaY);
                         }
                     } else if (pointerCount == 2) {
-                        checkForConfirmedScroll();
-                        if (confirmedScroll) {
-                            if (absDeltaX > absDeltaY) {
-                                conn.sendMouseHighResHScroll((short)(-sendDeltaX * SCROLL_SPEED_FACTOR_X));
-                                if (absDeltaY * 1.05 > absDeltaX) {
-                                    conn.sendMouseHighResScroll((short)(sendDeltaY * SCROLL_SPEED_FACTOR_Y));
-                                }
-                            } else {
-                                conn.sendMouseHighResScroll((short)(sendDeltaY * SCROLL_SPEED_FACTOR_Y));
-                                if (absDeltaX * 1.05 >= absDeltaY) {
+                        // Pinch zoom check: independent of confirmedScroll
+                        boolean isPinchZoom = false;
+                        if (pinchState != null && pinchState.areBothSet()) {
+                            float pinchDelta = pinchState.getDeltaDistance();
+                            if (Math.abs(pinchDelta) > PINCH_MIN_DELTA) {
+                                isPinchZoom = true;
+                                // Force Ctrl+scroll behavior to zoom from the mouse cursor
+                                pinchState.pressCtrl(conn);
+                                int scrollAmount = (int)(pinchDelta * PINCH_SCALE_FACTOR);
+                                conn.sendMouseHighResScroll((short)scrollAmount);
+                            } else if (pinchState.isTouchPinching()) {
+                                // Touch pinch still active - force update to end it if we transitioned to Ctrl+scroll
+                                pinchState.endTouchPinch(conn);
+                                isPinchZoom = true;
+                            }
+                            pinchState.saveFrame();
+                        }
+
+                        // Perform scroll only if NOT pinch zooming and scroll is confirmed
+                        if (!isPinchZoom) {
+                            checkForConfirmedScroll();
+                            if (confirmedScroll) {
+                                if (absDeltaX > absDeltaY) {
                                     conn.sendMouseHighResHScroll((short)(-sendDeltaX * SCROLL_SPEED_FACTOR_X));
+                                    if (absDeltaY * 1.05 > absDeltaX) {
+                                        conn.sendMouseHighResScroll((short)(sendDeltaY * SCROLL_SPEED_FACTOR_Y));
+                                    }
+                                } else {
+                                    conn.sendMouseHighResScroll((short)(sendDeltaY * SCROLL_SPEED_FACTOR_Y));
+                                    if (absDeltaX * 1.05 >= absDeltaY) {
+                                        conn.sendMouseHighResHScroll((short)(-sendDeltaX * SCROLL_SPEED_FACTOR_X));
+                                    }
                                 }
                             }
                         }
@@ -414,6 +462,12 @@ public class TrackpadContext implements TouchContext {
     @Override
     public void cancelTouch() {
         cancelled = true;
+
+        if (pinchState != null) {
+            pinchState.cancelTouchPinch(conn);
+            pinchState.releaseCtrl(conn);
+            pinchState.reset();
+        }
 
         if (isFlicking) {
             isFlicking = false;
@@ -453,6 +507,16 @@ public class TrackpadContext implements TouchContext {
             isDblClickPending = false;
         }
 
+        if (pinchState != null && pointerCount < 2) {
+            if (pinchState.isTouchPinching()) {
+                pinchState.endTouchPinch(conn);
+            }
+            pinchState.releaseCtrl(conn);
+            if (pointerCount == 0) {
+                pinchState.reset();
+            }
+        }
+
         this.pointerCount = pointerCount;
 
         if (pointerCount > maxPointerCountInGesture) {
@@ -481,5 +545,190 @@ public class TrackpadContext implements TouchContext {
 
     private void checkForConfirmedScroll() {
         confirmedScroll = (actionIndex == 1 && pointerCount == 2 && confirmedMove);
+    }
+
+    public static class PinchState {
+        int curFinger0X, curFinger0Y, curFinger1X, curFinger1Y;
+        int prevFinger0X, prevFinger0Y, prevFinger1X, prevFinger1Y;
+        boolean hasFinger0, hasFinger1;
+        boolean hasPrev;
+        boolean ctrlHeld;
+
+        static final short CTRL_HID_CODE = (short)0x80A2;
+
+        // Touch pinch state
+        private boolean touchPinchActive;
+        private boolean touchPinchSupported = true;
+        private int viewWidth;
+        private int viewHeight;
+
+        private static final int PINCH_POINTER_ID_0 = 1000;
+        private static final int PINCH_POINTER_ID_1 = 1001;
+        private static final float PINCH_PRESSURE = 0.5f;
+        private static final float PINCH_CONTACT_AREA = 0.1f;
+        // Fallback dimensions when the view hasn't been laid out yet
+        private static final int DEFAULT_VIEW_WIDTH = 1280;
+        private static final int DEFAULT_VIEW_HEIGHT = 720;
+
+        public void setViewSize(int width, int height) {
+            this.viewWidth = width;
+            this.viewHeight = height;
+        }
+
+        boolean isTouchPinching() {
+            return touchPinchActive;
+        }
+
+        boolean isTouchPinchSupported() {
+            return touchPinchSupported;
+        }
+
+        private float normalizeX(int x) {
+            return (float)x / (viewWidth > 0 ? viewWidth : DEFAULT_VIEW_WIDTH);
+        }
+
+        private float normalizeY(int y) {
+            return (float)y / (viewHeight > 0 ? viewHeight : DEFAULT_VIEW_HEIGHT);
+        }
+
+        boolean tryBeginOrUpdateTouchPinch(NvConnection conn) {
+            if (!touchPinchSupported) return false;
+
+            if (!touchPinchActive) {
+                return tryBeginTouchPinch(conn);
+            } else {
+                updateTouchPinch(conn);
+                return true;
+            }
+        }
+
+        private boolean tryBeginTouchPinch(NvConnection conn) {
+            float nx0 = normalizeX(curFinger0X);
+            float ny0 = normalizeY(curFinger0Y);
+            float nx1 = normalizeX(curFinger1X);
+            float ny1 = normalizeY(curFinger1Y);
+
+            int ret = conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_DOWN, PINCH_POINTER_ID_0,
+                    nx0, ny0, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                    MoonBridge.LI_ROT_UNKNOWN);
+            if (ret == MoonBridge.LI_ERR_UNSUPPORTED) {
+                touchPinchSupported = false;
+                return false;
+            }
+
+            ret = conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_DOWN, PINCH_POINTER_ID_1,
+                    nx1, ny1, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                    MoonBridge.LI_ROT_UNKNOWN);
+            if (ret == MoonBridge.LI_ERR_UNSUPPORTED) {
+                touchPinchSupported = false;
+                conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_UP, PINCH_POINTER_ID_0,
+                        nx0, ny0, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                        MoonBridge.LI_ROT_UNKNOWN);
+                return false;
+            }
+
+            touchPinchActive = true;
+            return true;
+        }
+
+        private void updateTouchPinch(NvConnection conn) {
+            float nx0 = normalizeX(curFinger0X);
+            float ny0 = normalizeY(curFinger0Y);
+            float nx1 = normalizeX(curFinger1X);
+            float ny1 = normalizeY(curFinger1Y);
+
+            conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_MOVE, PINCH_POINTER_ID_0,
+                    nx0, ny0, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                    MoonBridge.LI_ROT_UNKNOWN);
+            conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_MOVE, PINCH_POINTER_ID_1,
+                    nx1, ny1, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                    MoonBridge.LI_ROT_UNKNOWN);
+        }
+
+        void endTouchPinch(NvConnection conn) {
+            if (!touchPinchActive) return;
+
+            float nx0 = normalizeX(curFinger0X);
+            float ny0 = normalizeY(curFinger0Y);
+            float nx1 = normalizeX(curFinger1X);
+            float ny1 = normalizeY(curFinger1Y);
+
+            conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_UP, PINCH_POINTER_ID_0,
+                    nx0, ny0, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                    MoonBridge.LI_ROT_UNKNOWN);
+            conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_UP, PINCH_POINTER_ID_1,
+                    nx1, ny1, PINCH_PRESSURE, PINCH_CONTACT_AREA, PINCH_CONTACT_AREA,
+                    MoonBridge.LI_ROT_UNKNOWN);
+
+            touchPinchActive = false;
+        }
+
+        void cancelTouchPinch(NvConnection conn) {
+            if (!touchPinchActive) return;
+
+            conn.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0,
+                    0, 0, 0, 0, 0, MoonBridge.LI_ROT_UNKNOWN);
+            touchPinchActive = false;
+        }
+
+        void setFinger(int actionIndex, int x, int y) {
+            if (actionIndex == 0) {
+                curFinger0X = x;
+                curFinger0Y = y;
+                hasFinger0 = true;
+            } else {
+                curFinger1X = x;
+                curFinger1Y = y;
+                hasFinger1 = true;
+            }
+        }
+
+        void saveFrame() {
+            if (hasFinger0 && hasFinger1) {
+                prevFinger0X = curFinger0X;
+                prevFinger0Y = curFinger0Y;
+                prevFinger1X = curFinger1X;
+                prevFinger1Y = curFinger1Y;
+                hasPrev = true;
+            }
+        }
+
+        boolean areBothSet() {
+            return hasFinger0 && hasFinger1;
+        }
+
+        float getDeltaDistance() {
+            if (!hasPrev) return 0f;
+
+            float prevDx = prevFinger1X - prevFinger0X;
+            float prevDy = prevFinger1Y - prevFinger0Y;
+            float curDx = curFinger1X - curFinger0X;
+            float curDy = curFinger1Y - curFinger0Y;
+
+            float prevDist = (float)Math.sqrt(prevDx * prevDx + prevDy * prevDy);
+            float curDist = (float)Math.sqrt(curDx * curDx + curDy * curDy);
+
+            return curDist - prevDist;
+        }
+
+        void pressCtrl(NvConnection conn) {
+            if (!ctrlHeld) {
+                conn.sendKeyboardInput(CTRL_HID_CODE, KeyboardPacket.KEY_DOWN, (byte)0, (byte)0);
+                ctrlHeld = true;
+            }
+        }
+
+        void releaseCtrl(NvConnection conn) {
+            if (ctrlHeld) {
+                conn.sendKeyboardInput(CTRL_HID_CODE, KeyboardPacket.KEY_UP, (byte)0, (byte)0);
+                ctrlHeld = false;
+            }
+        }
+
+        void reset() {
+            hasFinger0 = hasFinger1 = false;
+            hasPrev = false;
+            touchPinchActive = false;
+        }
     }
 }

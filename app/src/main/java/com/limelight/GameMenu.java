@@ -18,11 +18,15 @@ import com.limelight.binding.input.GameInputDevice;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.KeyConfigHelper;
+import androidx.preference.PreferenceManager;
 import com.limelight.utils.KeyMapper;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -250,6 +254,11 @@ public class GameMenu implements Game.GameMenuCallbacks {
         
         options.add(new MenuOption(getString(R.string.game_menu_toggle_hud), true, game::toggleHUD));
         options.add(new MenuOption(getString(R.string.game_menu_toggle_floating_button), true, game::toggleFloatingButtonVisibility));
+        options.add(new MenuOption(getString(R.string.game_menu_toggle_mouse_mode_button), true, game::toggleMouseModeButtonVisibility));
+        options.add(new MenuOption(getString(R.string.game_menu_reset_mouse_mode_button), true, game::resetMouseModeButtonPosition));
+        if (game.allowChangeMouseMode) {
+            options.add(new MenuOption(getString(R.string.game_menu_individual_mouse_mode_buttons), true, () -> showIndividualMouseModeSelection()));
+        }
         options.add(new MenuOption(getString(R.string.game_menu_toggle_keyboard_model), true, game::toggleKeyboardController));
         if (!game.isOnExternalDisplay()) {
             options.add(new MenuOption(getString(R.string.game_menu_toggle_virtual_model), true, game::toggleVirtualController));
@@ -269,6 +278,39 @@ public class GameMenu implements Game.GameMenuCallbacks {
         }
         options.add(new MenuOption(getString(R.string.game_menu_cancel), null));
         showMenuDialog(getString(R.string.game_menu_advanced), options.toArray(new MenuOption[options.size()]));
+    }
+
+    private void showIndividualMouseModeSelection() {
+        hideMenu();
+        String[] allModes = game.getResources().getStringArray(R.array.mouse_mode_names);
+        boolean[] checked = new boolean[allModes.length];
+        Set<String> currentSet = game.prefConfig.individualMouseModeList;
+        if (currentSet != null) {
+            for (int i = 0; i < allModes.length; i++) {
+                checked[i] = currentSet.contains(String.valueOf(i));
+            }
+        }
+
+        int themeResId = game.getApplicationInfo().theme;
+        Context themedContext = new ContextThemeWrapper(dialogScreenContext, themeResId);
+
+        new AlertDialog.Builder(themedContext)
+                .setTitle(R.string.title_individual_mouse_mode_buttons)
+                .setMultiChoiceItems(allModes, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton(R.string.game_menu_confirm, (dialog, which) -> {
+                    Set<String> newSet = new HashSet<>();
+                    for (int i = 0; i < allModes.length; i++) {
+                        if (checked[i]) {
+                            newSet.add(String.valueOf(i));
+                        }
+                    }
+                    SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+                    prefs.edit().putStringSet(PreferenceConfiguration.MOUSE_MODE_INDIVIDUAL_LIST, newSet).apply();
+                    game.prefConfig.individualMouseModeList = new HashSet<>(newSet);
+                    game.updateIndividualModeButtons(newSet);
+                })
+                .setNegativeButton(R.string.game_menu_cancel, null)
+                .show();
     }
 
     private void showServerCmd(ArrayList<String> serverCmds) {

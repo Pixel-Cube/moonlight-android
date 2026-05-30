@@ -9,6 +9,10 @@ import android.view.Display;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.profiles.ProfilesManager;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+
 public class PreferenceConfiguration {
 
     public enum ScaleMode {
@@ -116,6 +120,11 @@ public class PreferenceConfiguration {
     private static final String CHECKBOX_ENABLE_FLOATING_BUTTON = "checkbox_enable_floating_button";
 
     private static final String CHECKBOX_SHOW_OVERLAY_ZOOM_TOGGLE_BUTTON = "checkbox_show_overlay_zoom_toggle_button";
+
+    public static final String CHECKBOX_ENABLE_MOUSE_MODE_FLOATING_BUTTON = "checkbox_enable_mouse_mode_floating_button";
+    public static final String MOUSE_MODE_INDIVIDUAL_LIST = "mouse_mode_individual_list";
+    private static final String MOUSE_MODE_CYCLE_LIST = "mouse_mode_cycle_list";
+    private static final Set<String> DEFAULT_MOUSE_MODE_CYCLE_LIST = new HashSet<>(Arrays.asList("0", "1", "2", "3", "4", "5"));
 
     //竖屏模式
     private static final String CHECKBOX_AUTO_ORIENTATION = "checkbox_auto_orientation";
@@ -282,6 +291,9 @@ public class PreferenceConfiguration {
     public boolean enableBackMenu;
     public boolean enableFloatingButton;
     public boolean showOverlayZoomToggleButton;
+    public boolean enableMouseModeFloatingButton;
+    public Set<String> mouseModeCycleList;
+    public Set<String> individualMouseModeList;
 
     //Invert video width/height
     public boolean autoInvertVideoResolution;
@@ -938,6 +950,11 @@ private static int getFramePacingValue(Context context) {
         config.enableBackMenu = prefs.getBoolean(CHECKBOX_ENABLE_QUIT_DIALOG,true);
         config.enableFloatingButton = prefs.getBoolean(CHECKBOX_ENABLE_FLOATING_BUTTON,DEFAULT_ENABLE_FLOATING_BUTTON);
         config.showOverlayZoomToggleButton = prefs.getBoolean(CHECKBOX_SHOW_OVERLAY_ZOOM_TOGGLE_BUTTON, DEFAULT_SHOW_OVERLAY_TOGGLE_BUTTON);
+        config.enableMouseModeFloatingButton = prefs.getBoolean(CHECKBOX_ENABLE_MOUSE_MODE_FLOATING_BUTTON, false);
+        Set<String> rawCycleList = prefs.getStringSet(MOUSE_MODE_CYCLE_LIST, DEFAULT_MOUSE_MODE_CYCLE_LIST);
+        config.mouseModeCycleList = new HashSet<>(rawCycleList);
+        Set<String> rawIndividualList = prefs.getStringSet(MOUSE_MODE_INDIVIDUAL_LIST, new HashSet<String>());
+        config.individualMouseModeList = new HashSet<>(rawIndividualList);
         config.autoOrientation = prefs.getBoolean(CHECKBOX_AUTO_ORIENTATION,false);
         config.autoInvertVideoResolution = prefs.getBoolean(AUTO_INVERT_VIDEO_RESOLUTION_PREF_STRING, DEFAULT_AUTO_INVERT_VIDEO_RESOLUTION);
         config.resolutionScaleFactor = prefs.getInt(RESOLUTION_SCALE_FACTOR_PREF_STRING, DEFAULT_RESOLUTION_SCALE_FACTOR);

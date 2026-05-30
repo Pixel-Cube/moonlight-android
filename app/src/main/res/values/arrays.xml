@@ -188,6 +188,14 @@
         <item>4</item>
         <item>5</item>
     </string-array>
+    <string-array name="mouse_mode_cycle_default" translatable="false">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+        <item>4</item>
+        <item>5</item>
+    </string-array>
 
     <string-array name="onscreen_keyboard_align_modes">
         <item>@string/align_left</item>
